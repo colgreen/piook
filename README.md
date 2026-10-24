@@ -107,9 +107,8 @@ Notes:
  * Each received transmission overwrites the previous file, i.e. the file will always contain a single line
    containing the most recently received data.
 
-In verbose mode, piook prints candidate bit sequences as they are detected and
-reports processed events, sequence gaps, pulse classifications, CRC failures,
-and successful decodes when it exits.
+In verbose mode, piook reports processed GPIO events and any event sequence
+gaps when it exits.
 
 
 ### Data Modulation

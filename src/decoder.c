@@ -57,29 +57,6 @@ int g_bitBuffer[MAX_BIT_COUNT + 1];
  */
 size_t g_bitIndex = 0;
 
-static uint64_t g_noisePulseCount = 0;
-static uint64_t g_onPulseCount = 0;
-static uint64_t g_shortPulseCount = 0;
-static uint64_t g_longPulseCount = 0;
-static uint64_t g_preambleCount = 0;
-static uint64_t g_sequenceCount = 0;
-static uint64_t g_crcFailureCount = 0;
-static uint64_t g_decodedCount = 0;
-
-void printDecoderStats(void)
-{
-    printf("Decoder pulses: on=%llu short=%llu long=%llu noise=%llu; "
-           "preambles=%llu sequences=%llu crc-failures=%llu decoded=%llu\n",
-           (unsigned long long)g_onPulseCount,
-           (unsigned long long)g_shortPulseCount,
-           (unsigned long long)g_longPulseCount,
-           (unsigned long long)g_noisePulseCount,
-           (unsigned long long)g_preambleCount,
-           (unsigned long long)g_sequenceCount,
-           (unsigned long long)g_crcFailureCount,
-           (unsigned long long)g_decodedCount);
-}
-
 /**
  * @brief Handles GPIO edge events and processes OOK signal decoding.
  *
@@ -114,21 +91,6 @@ void handleEvent(int highLow, uint64_t timeMicros)
     // Decode the current pulse type based on signal level and duration
     enum PulseType code = decodePulse(highLow, duration);
 
-    switch (code) {
-        case PULSE_ON:
-            g_onPulseCount++;
-            break;
-        case PULSE_SHORT_OFF:
-            g_shortPulseCount++;
-            break;
-        case PULSE_LONG_OFF:
-            g_longPulseCount++;
-            break;
-        case PULSE_NOISE:
-            g_noisePulseCount++;
-            break;
-    }
-
     // If noise detected, check for valid preamble in buffered data
     if(PULSE_NOISE == code)
     {
@@ -136,20 +98,6 @@ void handleEvent(int highLow, uint64_t timeMicros)
         {
             size_t preambleIdx = scanForPreamble();
             if(SIZE_MAX != preambleIdx) {
-                g_preambleCount++;
-                if (g_verbose) {
-                    const size_t dataStart = preambleIdx + 4;
-                    printf("Decoder candidate: preamble-index=%zu "
-                           "buffered-bits=%zu data-start=%zu candidate-bits=%zu "
-                           "bits=",
-                           preambleIdx, g_bitIndex, dataStart,
-                           g_bitIndex - dataStart);
-                    for (size_t i = preambleIdx; i < g_bitIndex; i++) {
-                        putchar(g_bitBuffer[i] == PULSE_SHORT_OFF ? '1' :
-                                g_bitBuffer[i] == PULSE_LONG_OFF ? '0' : '?');
-                    }
-                    putchar('\n');
-                }
                 // Found preamble, process the data sequence starting after preamble
                 processSequence(preambleIdx + 4);
             }
@@ -287,8 +235,6 @@ size_t scanForPreamble()
  */
 void processSequence(size_t preambleIdx)
 {
-    g_sequenceCount++;
-
     // Calculate total bits in the sequence after preamble
     size_t bitLen = g_bitIndex - preambleIdx;
 
@@ -333,7 +279,6 @@ void processSequence(size_t preambleIdx)
     uint8_t checksum = crc8(data, 4);
     if(checksum != data[4])
     {
-        g_crcFailureCount++;
         return;  // Checksum mismatch, reject data
     }
 
@@ -347,7 +292,6 @@ void processSequence(size_t preambleIdx)
 
     // Extract relative humidity from byte 3
     int rh = data[3];
-    g_decodedCount++;
 
     // Output the decoded weather data
     if(NULL != g_outputFilename)

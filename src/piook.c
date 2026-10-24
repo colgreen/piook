@@ -192,13 +192,15 @@ int main(int argc, char *argv[])
                 break;
             }
 
-            unsigned long sequence =
-                gpiod_edge_event_get_line_seqno(event);
-            if (lastSequence != 0 && sequence > lastSequence + 1) {
-                droppedEventCount += sequence - lastSequence - 1;
+            if (g_verbose) {
+                unsigned long sequence =
+                    gpiod_edge_event_get_line_seqno(event);
+                if (lastSequence != 0 && sequence > lastSequence + 1) {
+                    droppedEventCount += sequence - lastSequence - 1;
+                }
+                lastSequence = sequence;
+                eventCount++;
             }
-            lastSequence = sequence;
-            eventCount++;
 
             // Convert event type to high/low signal level
             int highLow =
@@ -216,7 +218,6 @@ cleanup:
     if (g_verbose) {
         printf("Processed %llu GPIO edges; detected %llu sequence gaps.\n",
                eventCount, droppedEventCount);
-        printDecoderStats();
     }
     if (eventBuffer) {
         gpiod_edge_event_buffer_free(eventBuffer);

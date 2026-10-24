@@ -63,7 +63,6 @@ extern const unsigned int OFF_LONG_PULSE_LOWER_US;
 /* Global variables shared across modules */
 extern int g_pinNumber;                    /**< GPIO pin number to monitor */
 extern char* g_outputFilename;             /**< Output filename for decoded data */
-extern int g_verbose;                      /**< Enable diagnostic output */
 extern int g_bitBuffer[MAX_BIT_COUNT + 1]; /**< Buffer for storing decoded pulse types */
 extern size_t g_bitIndex;                  /**< Current index in the bit buffer */
 
@@ -75,7 +74,6 @@ void printHelp();
 
 /* OOK decoding functions */
 void handleEvent(int highLow, uint64_t timeMicros);
-void printDecoderStats(void);
 enum PulseType decodePulse(int highLow, unsigned int duration);
 size_t scanForPreamble();
 void processSequence(size_t preambleIdx);
