@@ -3,7 +3,8 @@
 # Compiler and flags
 CC = gcc
 CFLAGS = -Wall -Wextra -O3 -std=gnu99 -march=native
-LDFLAGS = -lgpiod
+CPPFLAGS += $(shell pkg-config --cflags libgpiod)
+LDLIBS += $(shell pkg-config --libs libgpiod)
 
 # Target executable
 TARGET = piook
@@ -20,11 +21,11 @@ all: $(TARGET)
 
 # Link object files to create executable
 $(TARGET): $(OBJS)
-	$(CC) $(OBJS) -o $@ $(LDFLAGS)
+	$(CC) $(OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
 
 # Compile source files to object files
 %.o: %.c $(HEADERS)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 # Clean build artifacts
 clean:

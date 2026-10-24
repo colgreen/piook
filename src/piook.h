@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 /** Version information */
-#define PIOOK_VERSION "1.0.0"
+#define PIOOK_VERSION "1.1.0"
 #define PIOOK_DESCRIPTION "Linux GPIO character-device (libgpiod) On-Off Keying Decoder for CliMET 433MHz weather station"
 
 /**
@@ -63,6 +63,7 @@ extern const unsigned int OFF_LONG_PULSE_LOWER_US;
 /* Global variables shared across modules */
 extern int g_pinNumber;                    /**< GPIO pin number to monitor */
 extern char* g_outputFilename;             /**< Output filename for decoded data */
+extern int g_verbose;                      /**< Enable diagnostic output */
 extern int g_bitBuffer[MAX_BIT_COUNT + 1]; /**< Buffer for storing decoded pulse types */
 extern size_t g_bitIndex;                  /**< Current index in the bit buffer */
 
@@ -73,7 +74,8 @@ void parseOptions(int argc, char *argv[]);
 void printHelp();
 
 /* OOK decoding functions */
-void handleEvent(int highLow, unsigned long timeMicros);
+void handleEvent(int highLow, uint64_t timeMicros);
+void printDecoderStats(void);
 enum PulseType decodePulse(int highLow, unsigned int duration);
 size_t scanForPreamble();
 void processSequence(size_t preambleIdx);

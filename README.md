@@ -31,11 +31,12 @@ The data line can then be connected to one of the Raspberry Pi's GPIO pins which
 
 ### Dependencies
 
-This version requires libgpiod. On Raspberry Pi OS/Debian/Ubuntu:
+This version requires libgpiod 2.x and pkg-config. On Raspberry Pi OS
+Trixie/Debian 13 or a compatible distribution:
 
 ```bash
 sudo apt update
-sudo apt install libgpiod-dev
+sudo apt install build-essential pkg-config libgpiod-dev
 ```
 
 On other distributions, install libgpiod from your package manager or build from source.
@@ -56,7 +57,9 @@ This will build the `piook` executable.
 #### Manual compilation
 
 ```bash
-gcc -Wall -Wextra -O3 -std=gnu99 -march=native src/piook.c src/decoder.c -lgpiod -o piook
+gcc -Wall -Wextra -O3 -std=gnu99 -march=native \
+  $(pkg-config --cflags libgpiod) src/piook.c src/decoder.c \
+  $(pkg-config --libs libgpiod) -o piook
 ```
 
 #### Installation
@@ -86,7 +89,7 @@ Options:
   -v, --verbose              Enable verbose output
   -p, --pin PIN              GPIO line number (default: 7)
   -o, --output FILE          Output filename (required)
-  -c, --chip CHIP            GPIO chip name (default: gpiochip0)
+  -c, --chip CHIP            GPIO chip name or path (default: /dev/gpiochip0)
 
 Examples:
   piook -p 17 -o weather.txt
@@ -103,6 +106,10 @@ Notes:
  * The decoded data is written to the output file in the format: `temp,RH` with a newline (\n) terminator.
  * Each received transmission overwrites the previous file, i.e. the file will always contain a single line
    containing the most recently received data.
+
+In verbose mode, piook prints candidate bit sequences as they are detected and
+reports processed events, sequence gaps, pulse classifications, CRC failures,
+and successful decodes when it exits.
 
 
 ### Data Modulation

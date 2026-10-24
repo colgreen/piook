@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <errno.h>
+#include <limits.h>
 #include <time.h>
 #include <gpiod.h>
 #include <unistd.h>
@@ -18,12 +20,18 @@
 #include <string.h>
 #include "piook.h"
 
+// The receiver generates thousands of edges per second even when idle. Batch
+// userspace reads and provide enough kernel queueing to tolerate scheduler
+// latency without losing the precise event timestamps used by the decoder.
+#define EVENT_BUFFER_SIZE 64
+#define KERNEL_EVENT_BUFFER_SIZE 256
+
 /** GPIO pin number to monitor (kernel/BCM offset for gpiochip0) */
 int g_pinNumber = 7;
 /** Output filename for decoded weather data */
 char* g_outputFilename;
 /** GPIO chip name to use */
-const char* g_chipName = "gpiochip0";
+const char* g_chipName = "/dev/gpiochip0";
 /** Verbose output flag */
 int g_verbose = 0;
 
@@ -55,6 +63,19 @@ void signalHandler(int signum)
  */
 int main(int argc, char *argv[])
 {
+    struct gpiod_chip *chip = NULL;
+    struct gpiod_line_settings *settings = NULL;
+    struct gpiod_line_config *lineConfig = NULL;
+    struct gpiod_request_config *requestConfig = NULL;
+    struct gpiod_line_request *request = NULL;
+    struct gpiod_edge_event_buffer *eventBuffer = NULL;
+    char chipPath[PATH_MAX];
+    unsigned int lineOffset;
+    unsigned long lastSequence = 0;
+    unsigned long long eventCount = 0;
+    unsigned long long droppedEventCount = 0;
+    int exitStatus = EXIT_FAILURE;
+
     // Set up signal handlers for graceful shutdown
     signal(SIGINT, signalHandler);  // Ctrl+C
     signal(SIGTERM, signalHandler); // kill command
@@ -62,33 +83,71 @@ int main(int argc, char *argv[])
     // Parse command-line arguments to get GPIO pin and output file
     parseOptions(argc, argv);
 
-    // Use specified GPIO chip
-    struct gpiod_chip *chip = gpiod_chip_open_by_name(g_chipName);
+    // libgpiod 2.x opens GPIO chips by device path. Retain compatibility with
+    // the previous CLI by accepting either gpiochip0 or /dev/gpiochip0.
+    int charsWritten = snprintf(chipPath, sizeof(chipPath), "%s%s",
+                                g_chipName[0] == '/' ? "" : "/dev/",
+                                g_chipName);
+    if (charsWritten < 0 || (size_t)charsWritten >= sizeof(chipPath)) {
+        fprintf(stderr, "GPIO chip path is too long: %s\n", g_chipName);
+        goto cleanup;
+    }
+
+    chip = gpiod_chip_open(chipPath);
     if (!chip) {
-        perror("gpiod_chip_open_by_name");
-        exit(1);
+        perror("gpiod_chip_open");
+        goto cleanup;
     }
     if (g_verbose) {
-        printf("Opened GPIO chip %s\n", g_chipName);
+        printf("Opened GPIO chip %s\n", chipPath);
     }
 
-    // Get the requested GPIO line
-    struct gpiod_line *line = gpiod_chip_get_line(chip, g_pinNumber);
-    if (!line) {
-        fprintf(stderr, "Failed to get line %d on %s\n", g_pinNumber, g_chipName);
-        gpiod_chip_close(chip);
-        exit(1);
+    settings = gpiod_line_settings_new();
+    if (!settings) {
+        perror("gpiod_line_settings_new");
+        goto cleanup;
     }
-    if (g_verbose) {
-        printf("Got GPIO line %d\n", g_pinNumber);
+    if (gpiod_line_settings_set_direction(
+            settings, GPIOD_LINE_DIRECTION_INPUT) < 0 ||
+        gpiod_line_settings_set_edge_detection(
+            settings, GPIOD_LINE_EDGE_BOTH) < 0 ||
+        gpiod_line_settings_set_event_clock(
+            settings, GPIOD_LINE_CLOCK_MONOTONIC) < 0) {
+        perror("Failed to configure GPIO line settings");
+        goto cleanup;
     }
 
-    // Configure line for both rising and falling edge events
-    if (gpiod_line_request_both_edges_events(line, "piook") < 0) {
-        perror("gpiod_line_request_both_edges_events");
-        gpiod_line_release(line);
-        gpiod_chip_close(chip);
-        exit(1);
+    lineConfig = gpiod_line_config_new();
+    if (!lineConfig) {
+        perror("gpiod_line_config_new");
+        goto cleanup;
+    }
+    lineOffset = (unsigned int)g_pinNumber;
+    if (gpiod_line_config_add_line_settings(
+            lineConfig, &lineOffset, 1, settings) < 0) {
+        perror("gpiod_line_config_add_line_settings");
+        goto cleanup;
+    }
+
+    requestConfig = gpiod_request_config_new();
+    if (!requestConfig) {
+        perror("gpiod_request_config_new");
+        goto cleanup;
+    }
+    gpiod_request_config_set_consumer(requestConfig, "piook");
+    gpiod_request_config_set_event_buffer_size(
+        requestConfig, KERNEL_EVENT_BUFFER_SIZE);
+
+    request = gpiod_chip_request_lines(chip, requestConfig, lineConfig);
+    if (!request) {
+        perror("gpiod_chip_request_lines");
+        goto cleanup;
+    }
+
+    eventBuffer = gpiod_edge_event_buffer_new(EVENT_BUFFER_SIZE);
+    if (!eventBuffer) {
+        perror("gpiod_edge_event_buffer_new");
+        goto cleanup;
     }
     if (g_verbose) {
         printf("Requested events on GPIO line %d\n", g_pinNumber);
@@ -99,41 +158,86 @@ int main(int argc, char *argv[])
         printf("Starting event loop, waiting for GPIO events...\n");
     }
     printf("Press Ctrl+C to exit\n");
-    for (;;) {
-        // Check if we should exit
-        if (!g_keepRunning) {
-            printf("\nShutting down gracefully...\n");
-            break;
-        }
-
-        // Wait indefinitely for the next edge event
-        int rv = gpiod_line_event_wait(line, NULL);
+    exitStatus = EXIT_SUCCESS;
+    while (g_keepRunning) {
+        // A finite wait allows shutdown even if signal() restarts syscalls.
+        int rv = gpiod_line_request_wait_edge_events(request, 1000000000LL);
         if (rv < 0) {
-            perror("gpiod_line_event_wait");
+            if (errno == EINTR) {
+                continue;
+            }
+            perror("gpiod_line_request_wait_edge_events");
+            exitStatus = EXIT_FAILURE;
             break;
         }
         if (rv == 0) {
-            continue; // Timeout (shouldn't happen with NULL timeout)
+            continue;
         }
 
-        // Read the event details
-        struct gpiod_line_event event;
-        if (gpiod_line_event_read(line, &event) == 0) {
+        int numEvents = gpiod_line_request_read_edge_events(
+            request, eventBuffer, EVENT_BUFFER_SIZE);
+        if (numEvents < 0) {
+            perror("gpiod_line_request_read_edge_events");
+            exitStatus = EXIT_FAILURE;
+            break;
+        }
+
+        for (int i = 0; i < numEvents; i++) {
+            struct gpiod_edge_event *event =
+                gpiod_edge_event_buffer_get_event(eventBuffer, (unsigned long)i);
+            if (!event) {
+                perror("gpiod_edge_event_buffer_get_event");
+                exitStatus = EXIT_FAILURE;
+                g_keepRunning = 0;
+                break;
+            }
+
+            unsigned long sequence =
+                gpiod_edge_event_get_line_seqno(event);
+            if (lastSequence != 0 && sequence > lastSequence + 1) {
+                droppedEventCount += sequence - lastSequence - 1;
+            }
+            lastSequence = sequence;
+            eventCount++;
+
             // Convert event type to high/low signal level
-            int highLow = (event.event_type == GPIOD_LINE_EVENT_RISING_EDGE) ? 1 : 0;
+            int highLow =
+                (gpiod_edge_event_get_event_type(event) ==
+                 GPIOD_EDGE_EVENT_RISING_EDGE) ? 1 : 0;
             // Convert timestamp to microseconds
-            unsigned long timeMicros = (unsigned long)event.ts.tv_sec * 1000000UL +
-                                      (unsigned long)event.ts.tv_nsec / 1000UL;
+            uint64_t timeMicros =
+                gpiod_edge_event_get_timestamp_ns(event) / 1000U;
             // Forward to decoder
             handleEvent(highLow, timeMicros);
         }
     }
 
-    // Cleanup GPIO resources
-    gpiod_line_release(line);
-    gpiod_chip_close(chip);
+cleanup:
+    if (g_verbose) {
+        printf("Processed %llu GPIO edges; detected %llu sequence gaps.\n",
+               eventCount, droppedEventCount);
+        printDecoderStats();
+    }
+    if (eventBuffer) {
+        gpiod_edge_event_buffer_free(eventBuffer);
+    }
+    if (request) {
+        gpiod_line_request_release(request);
+    }
+    if (requestConfig) {
+        gpiod_request_config_free(requestConfig);
+    }
+    if (lineConfig) {
+        gpiod_line_config_free(lineConfig);
+    }
+    if (settings) {
+        gpiod_line_settings_free(settings);
+    }
+    if (chip) {
+        gpiod_chip_close(chip);
+    }
     printf("GPIO resources cleaned up. Exiting.\n");
-    return 0;
+    return exitStatus;
 }
 
 /**
@@ -239,7 +343,7 @@ void printHelp()
     printf("  -v, --verbose              Enable verbose output\n");
     printf("  -p, --pin PIN              GPIO line number (0-63, default: 7)\n");
     printf("  -o, --output FILE          Output filename (required)\n");
-    printf("  -c, --chip CHIP            GPIO chip name (default: gpiochip0)\n");
+    printf("  -c, --chip CHIP            GPIO chip name or path (default: /dev/gpiochip0)\n");
     printf("\nExamples:\n");
     printf("  piook -p 17 -o weather.txt\n");
     printf("  piook --verbose --chip gpiochip1 -p 23 -o data.txt\n");
