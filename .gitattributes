@@ -1,0 +1,3 @@
+# Preserve the distributed Lode Working files across Windows and Linux checkouts.
+/lode-working.md text eol=lf
+/lode-working.LICENSE text eol=lf

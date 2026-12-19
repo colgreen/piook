@@ -1,6 +1,8 @@
 # piook
 Raspberry Pi On-Off Keying (OOK) Decoder for the ClimeMET Weather Station, model CM9088 (with 433MHz remote/outdoor module).
 
+See the [project summary](memory/summary.md) for a guide to the code, the [GPIO voltage concern](memory/receiver.md#gpio-voltage) and open questions about the message format.
+
 ## Overview
 
 piook is a small program for the [Raspberry Pi](https://en.wikipedia.org/wiki/Raspberry_Pi) computer that decodes radio transmissions from a ClimeMET weather station remote module. It uses a cheap 433 MHz radio receiver module wired to one of the Raspberry Pi's GPIO pins.
@@ -23,6 +25,8 @@ Web research led to the [RXB6](http://www.guillier.org/blog/2014/10/new-rf-433mh
 
 
 ### Connecting to a Raspberry Pi
+
+> **Risk of permanent damage.** Raspberry Pi GPIO inputs are not 5 V tolerant. Keep the data line disconnected until you have verified the receiver output and pull-up voltage for your board. The [wiring notes](memory/receiver.md#gpio-voltage) explain what remains uncertain about the setup described below.
 
 Both the XY-MK-5V and RXB6 have simple physical interfaces: +5V and ground connectors for power, and a single data/signal connector. The data/signal connector should typically be wired to the positive power rail via a [pull up resistor](https://en.wikipedia.org/wiki/Pull-up_resistor) to prevent a floating voltage on the data line; I used a 10k Ohm resistor for this.
 
